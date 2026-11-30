@@ -1,0 +1,19 @@
+# NovaBank — Day 1 starter
+A fictional banking sandbox, never for real funds or personal information.
+
+## Application requirements
+Python 3.12, Node.js 22, PostgreSQL 16, Git. Create a PostgreSQL database and user named novabank with ownership of the database. Supply DATABASE_URL and a random JWT_SECRET as environment variables. The example env file is documentation, not automatically loaded. Generate a secret with `python -c 'import secrets; print(secrets.token_hex(32))'`. Do not commit credentials.
+
+Backend: from backend, create/activate a virtual environment, install requirements.txt with pip, export your environment variables, then run `uvicorn main:app --host 0.0.0.0 --port 8000`. Tables are created at startup. Frontend: from frontend, run `npm install` then `npm run dev`. Vite proxies /api to localhost:8000 by default. API docs: http://localhost:8000/docs. Frontend: http://localhost:5173.
+
+## Interfaces
+GET /health/live and /health/ready; POST /api/register and /api/login (username,password); GET /api/account; POST /api/transfers (recipient,amount integer minor units); GET /api/transfers. Authenticated routes use Bearer token. Every new account gets 1000 fictional credits (100000 minor units). Register alice and bob; transfer 2500 minor units from alice to bob; expected balances 975 and 1025 credits.
+
+## Learner tasks
+Write Dockerfiles, .dockerignore files, Compose YAML and Nginx config. Serve frontend static build with Nginx, proxy /api without stripping prefix, bind only frontend to localhost:3000, use internal service names, PostgreSQL named volume, readiness health checks and non-root application runtime. Do not expose DB or backend ports. Keep secrets out of Git. Test restart and persistence. Run `npm install` and commit the generated lockfile before using npm ci.
+
+## Limitations
+Demo only: no real banking controls, migrations, rate limiting, MFA, TLS, idempotency keys, comprehensive audit trail or production security review. Tokens held in memory; reload requires login. Database startup requires availability; configure health-based startup ordering. Dependency pins are starter selections, not a security certification. Test on a disposable local database, never production.
+
+## Test
+From backend run `pytest -q` with DATABASE_URL and JWT_SECRET set against a disposable PostgreSQL database. Integration tests create unique fictional users.
