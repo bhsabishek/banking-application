@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+# Your public IP: curl https://checkip.amazonaws.com
+allowed_http_cidr = "203.0.113.10/32"
+
+# Optional overrides
+# allowed_ssh_cidr  = "203.0.113.10/32"
+# region            = "ap-south-1"
+# aws_profile       = "novabank-lab"
