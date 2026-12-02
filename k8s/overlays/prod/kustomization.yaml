@@ -1,0 +1,13 @@
+# The ONLY file that changes on a release: CI rewrites newTag (and newName) after it has
+# pushed new images to Docker Hub, then commits. Argo CD sees the commit and rolls out.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+images:
+  - name: novabank-backend
+    newName: docker.io/abishekbhs/novabank-backend
+    newTag: ee602262d1263f38a0f724a34742b25db148f341
+  - name: novabank-frontend
+    newName: docker.io/abishekbhs/novabank-frontend
+    newTag: ee602262d1263f38a0f724a34742b25db148f341

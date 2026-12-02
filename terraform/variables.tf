@@ -11,9 +11,9 @@ variable "aws_profile" {
 }
 
 variable "instance_type" {
-  description = "ARM (Graviton) instance type. t4g.small = 2 vCPU, 2 GiB: enough for the PostgreSQL, backend and Nginx containers."
+  description = "ARM (Graviton) instance type. t4g.medium = 2 vCPU, 4 GiB: k3s + Argo CD + PostgreSQL + the app. (t4g.small's 2 GiB is too tight.)"
   type        = string
-  default     = "t4g.small"
+  default     = "t4g.medium"
 }
 
 variable "allowed_http_cidr" {
@@ -27,9 +27,9 @@ variable "allowed_http_cidr" {
 }
 
 variable "root_volume_gb" {
-  description = "Root disk size; Docker images and the PostgreSQL volume live here"
+  description = "Root disk size; container images, k3s and the PostgreSQL volume (local-path) live here"
   type        = number
-  default     = 20
+  default     = 30
 }
 
 variable "db_instance_class" {
@@ -50,8 +50,3 @@ variable "enable_rds" {
   default     = false
 }
 
-variable "github_repository" {
-  description = "GitHub repo as it appears in OIDC tokens: OWNER@OWNER_ID/REPO@REPO_ID. GitHub now puts the numeric IDs in the token subject; they also survive renames (check a failed login in CloudTrail to read it)"
-  type        = string
-  default     = "bhsabishek@152068260/banking-application@1477479567"
-}

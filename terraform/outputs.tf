@@ -12,12 +12,12 @@ output "connect" {
   value       = "aws ssm start-session --profile ${var.aws_profile} --region ${var.region} --target ${aws_instance.lab.id}"
 }
 
-output "github_deploy_role_arn" {
-  description = "Put this in the GitHub repo variable AWS_DEPLOY_ROLE_ARN (not a secret)"
-  value       = aws_iam_role.github_deploy.arn
-}
-
 output "db_endpoint" {
   description = "RDS hostname (only when enable_rds = true)"
   value       = var.enable_rds ? aws_db_instance.lab[0].address : null
+}
+
+output "argocd_ui" {
+  description = "Argo CD UI on https://localhost:8443: run the 2 commands in order (needs the Session Manager plugin). Initial admin password: kubectl -n argocd get secret argocd-initial-admin-secret on the node."
+  value       = "1) ${aws_instance.lab.id} shell: aws ssm start-session --profile ${var.aws_profile} --region ${var.region} --target ${aws_instance.lab.id}  then: sudo k3s kubectl -n argocd port-forward svc/argocd-server 8443:443   2) second terminal: aws ssm start-session --profile ${var.aws_profile} --region ${var.region} --target ${aws_instance.lab.id} --document-name AWS-StartPortForwardingSession --parameters portNumber=8443,localPortNumber=8443"
 }

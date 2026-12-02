@@ -1,0 +1,15 @@
+# Pod Security Admission: pods that are not "restricted" (root, privileged, host access, ...)
+# are rejected at admission. Pinned to the cluster's Kubernetes minor so an upgrade cannot
+# silently change the bar.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: novabank
+  labels:
+    app.kubernetes.io/part-of: novabank
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.37
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: v1.37
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: v1.37
