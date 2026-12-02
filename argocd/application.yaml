@@ -1,0 +1,30 @@
+# Tells Argo CD: "keep the cluster identical to k8s/overlays/prod on the main branch".
+# Applied ONCE by the node's first-boot script; after that every change is a Git commit.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: novabank
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io # deleting the Application also deletes its resources
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/bhsabishek/banking-application.git
+    targetRevision: main
+    path: k8s/overlays/prod
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: novabank
+  syncPolicy:
+    automated:
+      prune: true # delete cluster objects that were removed from Git
+      selfHeal: true # undo manual changes made with kubectl
+    syncOptions:
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

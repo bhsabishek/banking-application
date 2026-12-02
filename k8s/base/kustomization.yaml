@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: novabank
+resources:
+  - namespace.yaml
+  - postgres.yaml
+  - backend.yaml
+  - frontend.yaml
+  - ingress.yaml
+  - networkpolicies.yaml
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: novabank
+    includeSelectors: false # add the label to metadata only; never change immutable selectors

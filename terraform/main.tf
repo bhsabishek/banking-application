@@ -1,7 +1,7 @@
 # ---------- Lookups ----------
 
 # Latest Ubuntu 24.04 LTS (ARM64) AMI, published by Canonical in SSM Parameter Store.
-# Ubuntu ships the SSM agent and has Docker + the Compose plugin in its package archive.
+# Ubuntu ships the SSM agent.
 data "aws_ssm_parameter" "ubuntu_arm64" {
   name = "/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id"
 }
@@ -10,7 +10,7 @@ data "aws_vpc" "default" {
   default = true
 }
 
-# ---------- IAM: lets the SSM agent register the instance (admin + deploys, no SSH) ----------
+# ---------- IAM: lets the SSM agent register the instance (admin shell + kubectl, no SSH) ----------
 
 data "aws_iam_policy_document" "ec2_assume" {
   statement {
@@ -54,7 +54,7 @@ resource "aws_security_group" "lab" {
   }
 
   egress {
-    description = "Outbound for packages, Docker Hub images, GitHub and the SSM endpoints"
+    description = "Outbound for packages, container images, GitHub (Argo CD pulls manifests) and the SSM endpoints"
     from_port   = 0
     to_port     = 0
     protocol    = "-1"
@@ -70,10 +70,11 @@ resource "aws_instance" "lab" {
   vpc_security_group_ids = [aws_security_group.lab.id]
   iam_instance_profile   = aws_iam_instance_profile.lab.name
 
-  # Needed for outbound internet (packages, Docker Hub, SSM) in the default VPC without a NAT gateway.
+  # Needed for outbound internet (packages, images, GitHub, SSM) in the default VPC without a NAT gateway.
   associate_public_ip_address = true
 
-  # Installs Docker + Compose and generates the app's secrets ON the instance (see user_data.sh).
+  # Installs k3s + Argo CD and generates the app's secrets inside the cluster (see user_data.sh).
+  # Changing user_data REPLACES the instance (a fresh cluster is built from scratch).
   user_data                   = file("${path.module}/user_data.sh")
   user_data_replace_on_change = true
 
@@ -83,7 +84,7 @@ resource "aws_instance" "lab" {
 
   metadata_options {
     http_tokens                 = "required" # IMDSv2 only
-    http_put_response_hop_limit = 1          # containers on the Docker bridge can't reach instance credentials
+    http_put_response_hop_limit = 1          # pods can't reach the instance's IAM credentials
   }
 
   root_block_device {
@@ -94,6 +95,6 @@ resource "aws_instance" "lab" {
   }
 
   tags = {
-    Name = "novabank-lab" # the CI/CD deploy job targets the instance by this tag
+    Name = "novabank-lab"
   }
 }

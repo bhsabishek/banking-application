@@ -1,6 +1,8 @@
 # NovaBank CI/CD
 #   Pull request -> test backend, build frontend, build both images and smoke-test them together.
-#   Merge to main -> the same, then push the images to Docker Hub and deploy them to the EC2.
+#   Merge to main -> the same, then push the images to Docker Hub and write the new image tag
+#   into k8s/overlays/prod (a Git commit). Argo CD, running in the cluster, sees that commit
+#   and rolls the new version out. CI never touches the cluster or AWS.
 name: CI
 
 on:
@@ -91,9 +93,24 @@ jobs:
         continue-on-error: true
         run: npm audit --audit-level=high
 
+  k8s-validate:
+    name: Validate Kubernetes manifests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Render the prod overlay (Kustomize is built into kubectl)
+        run: kubectl kustomize k8s/overlays/prod > rendered.yaml
+
+      - name: Schema check with kubeconform
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz | tar -xz kubeconform
+          ./kubeconform -strict -summary -kubernetes-version 1.34.0 -ignore-missing-schemas rendered.yaml argocd/application.yaml
+
   docker:
     name: Build, smoke-test and publish images
-    needs: [backend-test, frontend-build]
+    needs: [backend-test, frontend-build, k8s-validate]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -212,48 +229,39 @@ jobs:
             docker.io/${{ vars.DOCKERHUB_USERNAME }}/novabank-frontend:latest
           cache-from: type=gha,scope=frontend
 
-  deploy:
-    name: Deploy to EC2
+  release:
+    name: Release - update image tag in Git
     needs: docker
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # "production" environment: shows deployments in GitHub and can require a manual approval.
-    environment:
-      name: production
     permissions:
-      contents: read
-      id-token: write # lets the job ask GitHub for an OIDC token to log in to AWS
-    env:
-      AWS_REGION: ap-south-1
+      contents: write # the only job that may push to the repo
     steps:
-      # No AWS keys stored in GitHub: OIDC token -> temporary credentials of the deploy role.
-      # Needs repo variable AWS_DEPLOY_ROLE_ARN (Terraform output github_deploy_role_arn).
-      - name: Log in to AWS (OIDC)
-        uses: aws-actions/configure-aws-credentials@v5
+      - uses: actions/checkout@v5
         with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: ap-south-1
+          ref: main
 
-      - name: Run deploy.sh on the EC2 through SSM
+      # Point the prod overlay at the images this run just pushed (yq is preinstalled on the runner).
+      - name: Set the new image tag
         env:
           HUB_USER: ${{ vars.DOCKERHUB_USERNAME }}
+          TAG: ${{ github.sha }}
         run: |
           set -euo pipefail
-          script="curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/deploy/deploy.sh -o /tmp/deploy.sh && bash /tmp/deploy.sh ${GITHUB_REPOSITORY} ${GITHUB_SHA} ${HUB_USER}"
-          params=$(jq -cn --arg c "$script" '{commands: [$c], executionTimeout: ["600"]}')
-          cmd=$(aws ssm send-command \
-            --targets Key=tag:Name,Values=novabank-lab \
-            --document-name AWS-RunShellScript \
-            --comment "NovaBank deploy ${GITHUB_SHA::7}" \
-            --parameters "$params" \
-            --query Command.CommandId --output text)
-          echo "SSM command: $cmd"
-
-          for i in $(seq 1 90); do
-            status=$(aws ssm list-command-invocations --command-id "$cmd" --query 'CommandInvocations[0].Status' --output text)
-            case "$status" in Pending|InProgress|Delayed|None|"") sleep 5 ;; *) break ;; esac
+          for img in backend frontend; do
+            NAME="docker.io/${HUB_USER}/novabank-${img}" yq -i \
+              '(.images[] | select(.name == "novabank-'"${img}"'")) |= (.newName = strenv(NAME) | .newTag = strenv(TAG))' \
+              k8s/overlays/prod/kustomization.yaml
           done
-          aws ssm list-command-invocations --command-id "$cmd" --details \
-            --query 'CommandInvocations[0].CommandPlugins[0].Output' --output text
-          echo "status: $status"
-          [ "$status" = Success ]
+          git diff
+
+      # Commits made with the built-in token do not start another workflow run, so there is no loop.
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          if git diff --quiet; then echo "image tag unchanged, nothing to commit"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "deploy: ${GITHUB_SHA::7} [skip ci]"
+          git pull --rebase origin main
+          git push origin HEAD:main

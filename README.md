@@ -15,11 +15,16 @@ Write Dockerfiles, .dockerignore files, Compose YAML and Nginx config. Serve fro
 ## Limitations
 Demo only: no real banking controls, migrations, rate limiting, MFA, TLS, idempotency keys, comprehensive audit trail or production security review. Tokens held in memory; reload requires login. Database startup requires availability; configure health-based startup ordering. Dependency pins are starter selections, not a security certification. Test on a disposable local database, never production.
 
-## Containers and CI
-- `backend/Dockerfile`: Python 3.12 slim, runtime libraries + `main.py` only, non-root (uid 10001), port 8000. Needs `DATABASE_URL` and `JWT_SECRET` at run time.
-- `frontend/Dockerfile`: Vite build stage, then unprivileged Nginx serving `dist/` on port 8080 and proxying `/api` to the container named `backend`.
-- `.github/workflows/ci.yml`: tests, builds, smoke-tests both images together on every PR; publishes them to ghcr.io after merge to `main`.
+## Containers, CI and GitOps deployment
+- `backend/Dockerfile`: Python 3.12 slim, runtime libraries + `main.py` only, non-root (uid 10001), port 8000.
+- `frontend/Dockerfile`: Vite build stage, then unprivileged Nginx serving `dist/` on port 8080 and proxying `/api` to the Service named `backend`.
+- `.github/workflows/ci.yml`: tests, builds, validates `k8s/`, smoke-tests both images on every PR. After a merge to `main` it pushes the images to Docker Hub and commits the new image tag to `k8s/overlays/prod/kustomization.yaml`. CI never talks to the cluster or to AWS.
+- `k8s/`: Kustomize base (namespace with Pod Security `restricted`, PostgreSQL StatefulSet, backend, frontend, Ingress, default-deny NetworkPolicies) and the `prod` overlay that pins the image tags.
+- `argocd/application.yaml`: tells Argo CD to keep the cluster identical to `k8s/overlays/prod` on `main` (auto-sync, prune, self-heal).
+- `terraform/`: one EC2 that boots as a single-node k3s cluster and installs Argo CD (`user_data.sh`). Database and application secrets are generated on the node and stored only in the cluster.
 - Runtime libraries are in `backend/requirements.txt`; test tools are in `backend/requirements-dev.txt`.
+
+Flow: `git push` -> CI -> Docker Hub -> tag commit in Git -> Argo CD syncs -> rolling update. To roll back, revert the tag commit.
 
 ## Test
 From backend run `pip install -r requirements-dev.txt`, then `pytest -q` with DATABASE_URL and JWT_SECRET set against a disposable PostgreSQL database. Integration tests create unique fictional users.
