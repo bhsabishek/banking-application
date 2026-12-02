@@ -1,0 +1,5 @@
+# Allow-list: ignore everything, then let in only what the image needs.
+# Keeps tests, .env files, venvs and caches out of the build context and the image.
+*
+!main.py
+!requirements.txt

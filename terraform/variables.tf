@@ -11,7 +11,7 @@ variable "aws_profile" {
 }
 
 variable "instance_type" {
-  description = "ARM (Graviton) instance type. t4g.small = 2 vCPU, 2 GiB: enough for PostgreSQL + backend + a Vite build."
+  description = "ARM (Graviton) instance type. t4g.small = 2 vCPU, 2 GiB: enough for the PostgreSQL, backend and Nginx containers."
   type        = string
   default     = "t4g.small"
 }
@@ -26,19 +26,8 @@ variable "allowed_http_cidr" {
   }
 }
 
-variable "allowed_ssh_cidr" {
-  description = "Who may reach port 22. 0.0.0.0/0 = the whole internet (learner's choice for the console Instance Connect button); tighten to x.x.x.x/32 when possible"
-  type        = string
-  default     = "0.0.0.0/0"
-
-  validation {
-    condition     = can(cidrhost(var.allowed_ssh_cidr, 0))
-    error_message = "Must be a valid IPv4 CIDR."
-  }
-}
-
 variable "root_volume_gb" {
-  description = "Root disk size; Docker images and build cache need headroom"
+  description = "Root disk size; Docker images and the PostgreSQL volume live here"
   type        = number
   default     = 20
 }
@@ -53,4 +42,16 @@ variable "db_engine_version" {
   description = "PostgreSQL major version on RDS; matches the 16.x on the EC2 box so pg_dump/pg_restore are compatible"
   type        = string
   default     = "16"
+}
+
+variable "enable_rds" {
+  description = "Create the private RDS PostgreSQL (rds.tf). false = PostgreSQL runs as a container on the EC2"
+  type        = bool
+  default     = false
+}
+
+variable "github_repository" {
+  description = "owner/name of the GitHub repo whose main-branch workflows may deploy (OIDC trust)"
+  type        = string
+  default     = "bhsabishek/banking-application"
 }

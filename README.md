@@ -15,5 +15,11 @@ Write Dockerfiles, .dockerignore files, Compose YAML and Nginx config. Serve fro
 ## Limitations
 Demo only: no real banking controls, migrations, rate limiting, MFA, TLS, idempotency keys, comprehensive audit trail or production security review. Tokens held in memory; reload requires login. Database startup requires availability; configure health-based startup ordering. Dependency pins are starter selections, not a security certification. Test on a disposable local database, never production.
 
+## Containers and CI
+- `backend/Dockerfile`: Python 3.12 slim, runtime libraries + `main.py` only, non-root (uid 10001), port 8000. Needs `DATABASE_URL` and `JWT_SECRET` at run time.
+- `frontend/Dockerfile`: Vite build stage, then unprivileged Nginx serving `dist/` on port 8080 and proxying `/api` to the container named `backend`.
+- `.github/workflows/ci.yml`: tests, builds, smoke-tests both images together on every PR; publishes them to ghcr.io after merge to `main`.
+- Runtime libraries are in `backend/requirements.txt`; test tools are in `backend/requirements-dev.txt`.
+
 ## Test
-From backend run `pytest -q` with DATABASE_URL and JWT_SECRET set against a disposable PostgreSQL database. Integration tests create unique fictional users.
+From backend run `pip install -r requirements-dev.txt`, then `pytest -q` with DATABASE_URL and JWT_SECRET set against a disposable PostgreSQL database. Integration tests create unique fictional users.
