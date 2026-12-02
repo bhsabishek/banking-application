@@ -61,3 +61,14 @@ variable "enable_rds" {
   default     = false
 }
 
+
+variable "ssh_cidrs" {
+  description = "CIDRs allowed to reach port 22 (default: none, SSH closed). Use your IP as x.x.x.x/32 and, for the console Connect button, the EC2 Instance Connect range of the region (ap-south-1: 13.233.177.0/29)."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for c in var.ssh_cidrs : can(cidrhost(c, 0)) && c != "0.0.0.0/0" && !strcontains(c, ":")])
+    error_message = "Every entry must be an IPv4 CIDR like 203.0.113.10/32, and not 0.0.0.0/0."
+  }
+}
