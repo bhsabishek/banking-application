@@ -11,9 +11,20 @@ variable "aws_profile" {
 }
 
 variable "instance_type" {
-  description = "ARM (Graviton) instance type. t4g.medium = 2 vCPU, 4 GiB: k3s + Argo CD + PostgreSQL + the app. (t4g.small's 2 GiB is too tight.)"
+  description = "Must match ami_architecture. t3a.medium (x86) = 2 vCPU, 4 GiB: k3s + Argo CD + PostgreSQL + the app. ARM option: t4g.medium (cheaper, but Mumbai had no capacity on 2026-12-02)."
   type        = string
-  default     = "t4g.medium"
+  default     = "t3a.medium"
+}
+
+variable "ami_architecture" {
+  description = "CPU architecture of the Ubuntu image: amd64 for t3/t3a/m6i, arm64 for t4g/m7g. All NovaBank images are built for both."
+  type        = string
+  default     = "amd64"
+
+  validation {
+    condition     = contains(["amd64", "arm64"], var.ami_architecture)
+    error_message = "Must be amd64 or arm64."
+  }
 }
 
 variable "allowed_http_cidr" {
