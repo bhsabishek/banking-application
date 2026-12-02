@@ -1,0 +1,259 @@
+# NovaBank CI/CD
+#   Pull request -> test backend, build frontend, build both images and smoke-test them together.
+#   Merge to main -> the same, then push the images to Docker Hub and deploy them to the EC2.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Least privilege: jobs can only read the repo unless they ask for more.
+permissions:
+  contents: read
+
+# A newer push to the same branch/PR cancels the older, still-running pipeline.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-test:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    # Throw-away PostgreSQL that exists only for this job (CI-only password, not a real secret).
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: novabank
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: novabank
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U novabank"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://novabank:ci-only-password@localhost:5432/novabank
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+
+      - name: Install runtime + test dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run tests
+        run: |
+          export JWT_SECRET="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          pytest -q
+
+      # Report-only for now: the starter pins are old and have known advisories.
+      # Remove continue-on-error once the dependencies are upgraded.
+      - name: Audit runtime dependencies
+        continue-on-error: true
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements.txt
+
+  frontend-build:
+    name: Frontend build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install exact locked versions
+        run: npm ci
+
+      - name: Build static files
+        run: npm run build
+
+      - name: Audit dependencies
+        continue-on-error: true
+        run: npm audit --audit-level=high
+
+  docker:
+    name: Build, smoke-test and publish images
+    needs: [backend-test, frontend-build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: docker/setup-buildx-action@v3
+
+      # 1) Build both images locally on the runner (layer cache kept between runs).
+      - name: Build backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          load: true
+          tags: novabank-backend:ci
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+
+      - name: Build frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          load: true
+          tags: novabank-frontend:ci
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+      # 2) Run database + backend + frontend together and use the app like a user would.
+      - name: Smoke test the containers together
+        run: |
+          set -euo pipefail
+          docker network create nb
+
+          docker run -d --name db --network nb \
+            -e POSTGRES_USER=novabank -e POSTGRES_PASSWORD=ci-only-password -e POSTGRES_DB=novabank \
+            postgres:16-alpine
+          for i in $(seq 1 30); do docker exec db pg_isready -U novabank -q && break; sleep 2; done
+
+          docker run -d --name backend --network nb \
+            -e DATABASE_URL=postgresql+psycopg://novabank:ci-only-password@db:5432/novabank \
+            -e JWT_SECRET="$(openssl rand -hex 32)" \
+            novabank-backend:ci
+          docker run -d --name frontend --network nb -p 8080:8080 novabank-frontend:ci
+
+          for i in $(seq 1 30); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' backend)" = healthy ] && break; sleep 2
+          done
+          docker ps
+
+          echo "--- containers run as non-root ---"
+          for c in backend frontend; do
+            uid=$(docker exec "$c" id -u); echo "$c uid=$uid"; [ "$uid" != 0 ]
+          done
+
+          echo "--- test tools are NOT in the production image ---"
+          if docker exec backend python -c "import pytest" 2>/dev/null; then
+            echo "pytest found in the backend image"; exit 1
+          fi
+
+          echo "--- web page is served ---"
+          curl -fsS http://localhost:8080/ -o page.html
+          grep -q 'id="root"' page.html
+
+          echo "--- register, login, transfer through Nginx ---"
+          api() { curl -fsS -H 'Content-Type: application/json' "$@"; echo; }
+          for u in alice bob; do
+            api -X POST http://localhost:8080/api/register -d "{\"username\":\"$u\",\"password\":\"demo-password-123\"}"
+          done
+          TOKEN=$(curl -fsS -H 'Content-Type: application/json' -X POST http://localhost:8080/api/login \
+            -d '{"username":"alice","password":"demo-password-123"}' \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+          api -X POST http://localhost:8080/api/transfers -H "Authorization: Bearer $TOKEN" \
+            -d '{"recipient":"bob","amount":2500}'
+          BAL=$(curl -fsS http://localhost:8080/api/account -H "Authorization: Bearer $TOKEN" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["balance"])')
+          echo "alice balance: $BAL (expected 97500)"
+          [ "$BAL" = 97500 ]
+
+      - name: Container logs (only when something failed)
+        if: failure()
+        run: |
+          for c in db backend frontend; do echo "===== $c ====="; docker logs "$c" || true; done
+
+      # 3) Publish to Docker Hub - only after a merge to main, never from pull requests.
+      #    Needs: repo variable DOCKERHUB_USERNAME and repo secret DOCKERHUB_TOKEN.
+      - name: Log in to Docker Hub
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Emulator so the runner can also build ARM64 images (the EC2 is a Graviton t4g).
+      - uses: docker/setup-qemu-action@v3
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+      - name: Push backend image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            docker.io/${{ vars.DOCKERHUB_USERNAME }}/novabank-backend:${{ github.sha }}
+            docker.io/${{ vars.DOCKERHUB_USERNAME }}/novabank-backend:latest
+          cache-from: type=gha,scope=backend
+
+      - name: Push frontend image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            docker.io/${{ vars.DOCKERHUB_USERNAME }}/novabank-frontend:${{ github.sha }}
+            docker.io/${{ vars.DOCKERHUB_USERNAME }}/novabank-frontend:latest
+          cache-from: type=gha,scope=frontend
+
+  deploy:
+    name: Deploy to EC2
+    needs: docker
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # "production" environment: shows deployments in GitHub and can require a manual approval.
+    environment:
+      name: production
+    permissions:
+      contents: read
+      id-token: write # lets the job ask GitHub for an OIDC token to log in to AWS
+    env:
+      AWS_REGION: ap-south-1
+    steps:
+      # No AWS keys stored in GitHub: OIDC token -> temporary credentials of the deploy role.
+      # Needs repo variable AWS_DEPLOY_ROLE_ARN (Terraform output github_deploy_role_arn).
+      - name: Log in to AWS (OIDC)
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ap-south-1
+
+      - name: Run deploy.sh on the EC2 through SSM
+        env:
+          HUB_USER: ${{ vars.DOCKERHUB_USERNAME }}
+        run: |
+          set -euo pipefail
+          script="curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/deploy/deploy.sh -o /tmp/deploy.sh && bash /tmp/deploy.sh ${GITHUB_REPOSITORY} ${GITHUB_SHA} ${HUB_USER}"
+          params=$(jq -cn --arg c "$script" '{commands: [$c], executionTimeout: ["600"]}')
+          cmd=$(aws ssm send-command \
+            --targets Key=tag:Name,Values=novabank-lab \
+            --document-name AWS-RunShellScript \
+            --comment "NovaBank deploy ${GITHUB_SHA::7}" \
+            --parameters "$params" \
+            --query Command.CommandId --output text)
+          echo "SSM command: $cmd"
+
+          for i in $(seq 1 90); do
+            status=$(aws ssm list-command-invocations --command-id "$cmd" --query 'CommandInvocations[0].Status' --output text)
+            case "$status" in Pending|InProgress|Delayed|None|"") sleep 5 ;; *) break ;; esac
+          done
+          aws ssm list-command-invocations --command-id "$cmd" --details \
+            --query 'CommandInvocations[0].CommandPlugins[0].Output' --output text
+          echo "status: $status"
+          [ "$status" = Success ]

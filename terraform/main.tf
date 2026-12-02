@@ -1,15 +1,16 @@
 # ---------- Lookups ----------
 
-# Latest Amazon Linux 2023 AMI for ARM64, published by AWS in SSM Parameter Store
-data "aws_ssm_parameter" "al2023_arm64" {
-  name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64"
+# Latest Ubuntu 24.04 LTS (ARM64) AMI, published by Canonical in SSM Parameter Store.
+# Ubuntu ships the SSM agent and has Docker + the Compose plugin in its package archive.
+data "aws_ssm_parameter" "ubuntu_arm64" {
+  name = "/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id"
 }
 
 data "aws_vpc" "default" {
   default = true
 }
 
-# ---------- IAM: lets the SSM agent register the instance (no SSH needed) ----------
+# ---------- IAM: lets the SSM agent register the instance (admin + deploys, no SSH) ----------
 
 data "aws_iam_policy_document" "ec2_assume" {
   statement {
@@ -37,7 +38,7 @@ resource "aws_iam_instance_profile" "lab" {
   role = aws_iam_role.lab.name
 }
 
-# ---------- Network: HTTP from your IP only; SSH from allowed_ssh_cidr; admin also via SSM ----------
+# ---------- Network: HTTP from your IP only. No SSH: admin and deploys go through SSM ----------
 
 resource "aws_security_group" "lab" {
   name        = "novabank-lab"
@@ -52,16 +53,8 @@ resource "aws_security_group" "lab" {
     cidr_blocks = [var.allowed_http_cidr]
   }
 
-  ingress {
-    description = "SSH - key-only login via EC2 Instance Connect, passwords disabled"
-    from_port   = 22
-    to_port     = 22
-    protocol    = "tcp"
-    cidr_blocks = [var.allowed_ssh_cidr]
-  }
-
   egress {
-    description = "Outbound for packages, images, GitHub and the SSM endpoints"
+    description = "Outbound for packages, Docker Hub images, GitHub and the SSM endpoints"
     from_port   = 0
     to_port     = 0
     protocol    = "-1"
@@ -72,15 +65,15 @@ resource "aws_security_group" "lab" {
 # ---------- The instance ----------
 
 resource "aws_instance" "lab" {
-  ami                    = data.aws_ssm_parameter.al2023_arm64.value
+  ami                    = data.aws_ssm_parameter.ubuntu_arm64.value
   instance_type          = var.instance_type
   vpc_security_group_ids = [aws_security_group.lab.id]
   iam_instance_profile   = aws_iam_instance_profile.lab.name
 
-  # Needed for outbound internet (packages, SSM) in the default VPC without a NAT gateway.
-  # Safe because the security group allows no inbound traffic.
+  # Needed for outbound internet (packages, Docker Hub, SSM) in the default VPC without a NAT gateway.
   associate_public_ip_address = true
 
+  # Installs Docker + Compose and generates the app's secrets ON the instance (see user_data.sh).
   user_data                   = file("${path.module}/user_data.sh")
   user_data_replace_on_change = true
 
@@ -101,6 +94,6 @@ resource "aws_instance" "lab" {
   }
 
   tags = {
-    Name = "novabank-lab"
+    Name = "novabank-lab" # the CI/CD deploy job targets the instance by this tag
   }
 }
