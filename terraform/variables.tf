@@ -51,7 +51,7 @@ variable "enable_rds" {
 }
 
 variable "github_repository" {
-  description = "owner/name of the GitHub repo whose main-branch workflows may deploy (OIDC trust)"
+  description = "GitHub repo as it appears in OIDC tokens: OWNER@OWNER_ID/REPO@REPO_ID. GitHub now puts the numeric IDs in the token subject; they also survive renames (check a failed login in CloudTrail to read it)"
   type        = string
-  default     = "bhsabishek/banking-application"
+  default     = "bhsabishek@152068260/banking-application@1477479567"
 }
