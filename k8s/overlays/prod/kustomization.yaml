@@ -7,7 +7,7 @@ resources:
 images:
   - name: novabank-backend
     newName: docker.io/abishekbhs/novabank-backend
-    newTag: 6cd81f12435076a6583548727923604a9295a745
+    newTag: 4d9de38deb909ea49362cefb8caaed024eceb79e
   - name: novabank-frontend
     newName: docker.io/abishekbhs/novabank-frontend
-    newTag: 6cd81f12435076a6583548727923604a9295a745
+    newTag: 4d9de38deb909ea49362cefb8caaed024eceb79e
