@@ -38,7 +38,7 @@ resource "aws_iam_instance_profile" "lab" {
   role = aws_iam_role.lab.name
 }
 
-# ---------- Network: HTTP from your IP only. No SSH: admin and deploys go through SSM ----------
+# ---------- Network: HTTP from your IP only. SSH only from ssh_cidrs (default none); admin also via SSM ----------
 
 resource "aws_security_group" "lab" {
   name        = "novabank-lab"
@@ -51,6 +51,19 @@ resource "aws_security_group" "lab" {
     to_port     = 80
     protocol    = "tcp"
     cidr_blocks = [var.allowed_http_cidr]
+  }
+
+  # SSH is OFF unless ssh_cidrs is set. Login is key-only through EC2 Instance Connect
+  # (a temporary key is pushed for 60 seconds); the instance has no password and no key pair.
+  dynamic "ingress" {
+    for_each = var.ssh_cidrs
+    content {
+      description = "SSH key-only via EC2 Instance Connect - restricted sources"
+      from_port   = 22
+      to_port     = 22
+      protocol    = "tcp"
+      cidr_blocks = [ingress.value]
+    }
   }
 
   egress {

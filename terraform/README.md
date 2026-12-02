@@ -29,6 +29,7 @@ installed on the instance separately; it is not managed by this Terraform yet.
   (`manage_master_user_password`); it never appears in this code or in the state.
 - The app connects with its own database user, over TLS with `sslmode=verify-full`.
 - Lab settings to change for production: `multi_az`, `deletion_protection`,
-  `skip_final_snapshot`, `backup_retention_period`, HTTP without TLS, SSH open to `0.0.0.0/0`.
+  `skip_final_snapshot`, `backup_retention_period`, HTTP without TLS.
+- SSH is closed by default. Set `ssh_cidrs` in `terraform.tfvars` to open port 22 for your IP (key-only login through EC2 Instance Connect). `0.0.0.0/0` is rejected.
 - State is local (`terraform.tfstate`, git-ignored). A team would use a remote backend (S3).
 - Tear down: `terraform destroy`.
