@@ -1,9 +1,9 @@
 # ---------- Lookups ----------
 
-# Latest Ubuntu 24.04 LTS (ARM64) AMI, published by Canonical in SSM Parameter Store.
+# Latest Ubuntu 24.04 LTS AMI (amd64 or arm64, see var.ami_architecture), published by Canonical in SSM Parameter Store.
 # Ubuntu ships the SSM agent.
-data "aws_ssm_parameter" "ubuntu_arm64" {
-  name = "/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id"
+data "aws_ssm_parameter" "ubuntu" {
+  name = "/aws/service/canonical/ubuntu/server/24.04/stable/current/${var.ami_architecture}/hvm/ebs-gp3/ami-id"
 }
 
 data "aws_vpc" "default" {
@@ -65,7 +65,7 @@ resource "aws_security_group" "lab" {
 # ---------- The instance ----------
 
 resource "aws_instance" "lab" {
-  ami                    = data.aws_ssm_parameter.ubuntu_arm64.value
+  ami                    = data.aws_ssm_parameter.ubuntu.value
   instance_type          = var.instance_type
   vpc_security_group_ids = [aws_security_group.lab.id]
   iam_instance_profile   = aws_iam_instance_profile.lab.name
@@ -74,9 +74,14 @@ resource "aws_instance" "lab" {
   associate_public_ip_address = true
 
   # Installs k3s + Argo CD and generates the app's secrets inside the cluster (see user_data.sh).
-  # Changing user_data REPLACES the instance (a fresh cluster is built from scratch).
-  user_data                   = file("${path.module}/user_data.sh")
-  user_data_replace_on_change = true
+  user_data = file("${path.module}/user_data.sh")
+
+  # user_data only runs at first boot. Ignore later edits so changing the script can never
+  # replace (and wipe) the cluster by accident. To rebuild on purpose:
+  #   terraform apply -replace=aws_instance.lab
+  lifecycle {
+    ignore_changes = [user_data]
+  }
 
   credit_specification {
     cpu_credits = "standard" # throttle instead of billing for extra burst

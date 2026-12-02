@@ -18,11 +18,15 @@ apt-get install -y -q curl ca-certificates
 # ---------- 1. k3s: lightweight, certified Kubernetes (includes Traefik ingress + local-path storage) ----------
 # Lab shortcut: the official installer script is piped to sh. In production pin and verify the binary instead.
 # The API server (6443) is NOT exposed: the security group only allows port 80, and kubectl runs on the node.
-curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="$K3S_VERSION" K3S_KUBECONFIG_MODE=600 sh -s - server --secrets-encryption
+if ! command -v k3s >/dev/null 2>&1; then # skip when re-running this script on an existing node
+  curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="$K3S_VERSION" K3S_KUBECONFIG_MODE=600 sh -s - server --secrets-encryption
+fi
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 
 for i in $(seq 1 60); do kubectl get nodes >/dev/null 2>&1 && break; sleep 5; done
 kubectl wait --for=condition=Ready node --all --timeout=300s
+# k3s creates CoreDNS a few seconds AFTER the node is Ready: wait for it to exist first
+for i in $(seq 1 60); do kubectl -n kube-system get deployment coredns >/dev/null 2>&1 && break; sleep 5; done
 kubectl -n kube-system rollout status deployment/coredns --timeout=300s
 
 # ---------- 2. Application secrets: generated here, stored only in the cluster, never in Git ----------
