@@ -1,12 +1,15 @@
 # NovaBank lab infrastructure (Terraform)
 
 ```
-Browser ──HTTP:80──▶ EC2 k3s (Traefik → frontend → backend) ──5432/TLS──▶ RDS PostgreSQL 16 (private)
+Browser ──HTTP:80──▶ ALB (public subnets) ──▶ EC2 k3s (private subnet: Traefik → frontend → backend) ──5432/TLS──▶ RDS PostgreSQL 16 (data subnets)
+                                                    └── outbound only via NAT gateway
 ```
 
 | File | What it creates |
 |---|---|
-| `main.tf` | EC2 (Ubuntu 24.04), its security group, IAM role for Session Manager |
+| `vpc.tf` | Custom VPC (10.0.0.0/16), 2 AZs, three subnet tiers (public, app, data), internet gateway, one NAT gateway, route tables |
+| `alb.tf` | Application Load Balancer, its security group (HTTP from `allowed_http_cidr` only), target group, listener |
+| `main.tf` | EC2 (Ubuntu 24.04) in a private subnet, its security group (HTTP from the ALB only), IAM role for Session Manager |
 | `rds.tf` | RDS PostgreSQL (single primary, encrypted, not public), DB subnet group, DB security group (5432 from the EC2 SG only), read access to the master-password secret |
 | `variables.tf` / `outputs.tf` | Inputs and useful outputs (`app_url`, `db_endpoint`, ...) |
 | `user_data.sh` | First-boot script: installs k3s and Argo CD, creates the app's database user on RDS |
@@ -30,6 +33,8 @@ to create, and the server is created after it.
 - The app connects with its own database user, over TLS with `sslmode=verify-full`.
 - Lab settings to change for production: `multi_az`, `deletion_protection`,
   `skip_final_snapshot`, `backup_retention_period`, HTTP without TLS.
-- SSH is closed by default. Set `ssh_cidrs` in `terraform.tfvars` to open port 22 for your IP (key-only login through EC2 Instance Connect). `0.0.0.0/0` is rejected.
+- There is no SSH and no public IP on the server. Admin access is Session Manager (see the `connect` output).
+- Cost while running (ap-south-1): the NAT gateway (~$0.056/h) and the ALB (~$0.027/h) add about $0.08/h on top of the server and RDS.
+- Lab shortcuts: one NAT gateway, one server, HTTP only. Production: a NAT per AZ, 2+ servers behind the ALB, ACM certificate + HTTPS + WAF.
 - State is local (`terraform.tfstate`, git-ignored). A team would use a remote backend (S3).
 - Tear down: `terraform destroy`.
