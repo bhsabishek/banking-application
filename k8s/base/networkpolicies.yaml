@@ -1,5 +1,5 @@
 # Zero trust inside the namespace: deny everything, then allow only the real traffic path
-#   Traefik (kube-system) -> frontend:8080 -> backend:8000 -> db:5432
+#   Traefik (kube-system) -> frontend:8080 -> backend:8000 -> RDS (port 5432, inside the VPC)
 # k3s enforces NetworkPolicy with its built-in kube-router controller.
 # (Probes from the kubelet on the same node are always allowed by Kubernetes.)
 apiVersion: networking.k8s.io/v1
@@ -79,27 +79,8 @@ spec:
           port: 8000
   egress:
     - to:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: db
-      ports:
-        - protocol: TCP
-          port: 5432
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: db
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: db
-  policyTypes: [Ingress]
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: backend
+        - ipBlock:
+            cidr: 172.31.0.0/16 # the default VPC, where the RDS instance lives
       ports:
         - protocol: TCP
           port: 5432

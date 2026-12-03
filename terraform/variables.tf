@@ -55,12 +55,6 @@ variable "db_engine_version" {
   default     = "16"
 }
 
-variable "enable_rds" {
-  description = "Create the private RDS PostgreSQL (rds.tf). false = PostgreSQL runs as a container on the EC2"
-  type        = bool
-  default     = false
-}
-
 
 variable "ssh_cidrs" {
   description = "CIDRs allowed to reach port 22 (default: none, SSH closed). Use your IP as x.x.x.x/32 and, for the console Connect button, the EC2 Instance Connect range of the region (ap-south-1: 13.233.177.0/29)."

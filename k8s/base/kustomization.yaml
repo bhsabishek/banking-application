@@ -3,7 +3,6 @@ kind: Kustomization
 namespace: novabank
 resources:
   - namespace.yaml
-  - postgres.yaml
   - backend.yaml
   - frontend.yaml
   - ingress.yaml

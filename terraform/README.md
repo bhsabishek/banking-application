@@ -1,15 +1,15 @@
 # NovaBank lab infrastructure (Terraform)
 
 ```
-Browser ──HTTP:80──▶ EC2 (Nginx → FastAPI on 127.0.0.1:8000) ──5432/TLS──▶ RDS PostgreSQL 16 (private)
+Browser ──HTTP:80──▶ EC2 k3s (Traefik → frontend → backend) ──5432/TLS──▶ RDS PostgreSQL 16 (private)
 ```
 
 | File | What it creates |
 |---|---|
-| `main.tf` | EC2 (Amazon Linux 2023, ARM), its security group, IAM role for Session Manager |
+| `main.tf` | EC2 (Ubuntu 24.04), its security group, IAM role for Session Manager |
 | `rds.tf` | RDS PostgreSQL (single primary, encrypted, not public), DB subnet group, DB security group (5432 from the EC2 SG only), read access to the master-password secret |
 | `variables.tf` / `outputs.tf` | Inputs and useful outputs (`app_url`, `db_endpoint`, ...) |
-| `user_data.sh` | Minimal first-boot script |
+| `user_data.sh` | First-boot script: installs k3s and Argo CD, creates the app's database user on RDS |
 
 ## Use
 
@@ -20,8 +20,8 @@ terraform plan -out=tfplan
 terraform apply tfplan
 ```
 
-The application itself (Python venv, systemd unit, Nginx config, `/etc/novabank/backend.env`) is
-installed on the instance separately; it is not managed by this Terraform yet.
+The application is deployed by Argo CD from `k8s/`, not by Terraform. RDS takes about 5-10 minutes
+to create, and the server is created after it.
 
 ## Notes
 
