@@ -6,19 +6,12 @@
 #   multi_az = false, deletion_protection = false, skip_final_snapshot = true,
 #   backup_retention_period = 1
 
-# All default-VPC subnets (one per AZ). RDS needs a subnet group spanning >= 2 AZs,
-# even for a single-AZ instance, so it has somewhere to fail over / move to.
-data "aws_subnets" "default" {
-  filter {
-    name   = "vpc-id"
-    values = [data.aws_vpc.default.id]
-  }
-}
-
+# RDS needs a subnet group spanning >= 2 AZs, even for a single-AZ instance.
+# It uses the "data" subnets: no route to the internet.
 resource "aws_db_subnet_group" "lab" {
   name        = "novabank-lab"
-  description = "NovaBank lab DB - default VPC subnets"
-  subnet_ids  = data.aws_subnets.default.ids
+  description = "NovaBank lab DB - private data subnets"
+  subnet_ids  = aws_subnet.data[*].id
 }
 
 # The database firewall: port 5432 ONLY from instances in the EC2 security group.
@@ -26,7 +19,7 @@ resource "aws_db_subnet_group" "lab" {
 resource "aws_security_group" "db" {
   name        = "novabank-lab-db"
   description = "NovaBank lab DB - PostgreSQL from the app security group only"
-  vpc_id      = data.aws_vpc.default.id
+  vpc_id      = aws_vpc.main.id
 
   ingress {
     description     = "PostgreSQL from the NovaBank EC2 app server"

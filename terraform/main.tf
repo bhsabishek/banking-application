@@ -6,10 +6,6 @@ data "aws_ssm_parameter" "ubuntu" {
   name = "/aws/service/canonical/ubuntu/server/24.04/stable/current/${var.ami_architecture}/hvm/ebs-gp3/ami-id"
 }
 
-data "aws_vpc" "default" {
-  default = true
-}
-
 # ---------- IAM: lets the SSM agent register the instance (admin shell + kubectl, no SSH) ----------
 
 data "aws_iam_policy_document" "ec2_assume" {
@@ -38,36 +34,23 @@ resource "aws_iam_instance_profile" "lab" {
   role = aws_iam_role.lab.name
 }
 
-# ---------- Network: HTTP from your IP only. SSH only from ssh_cidrs (default none); admin also via SSM ----------
+# ---------- Network: HTTP from the load balancer only. No SSH, no public IP; admin through SSM ----------
 
 resource "aws_security_group" "lab" {
   name        = "novabank-lab"
-  description = "NovaBank lab box - HTTP from allowed CIDR only; admin via SSM"
-  vpc_id      = data.aws_vpc.default.id
+  description = "NovaBank app server - HTTP from the load balancer only; admin via SSM"
+  vpc_id      = aws_vpc.main.id
 
   ingress {
-    description = "HTTP to Nginx from the learner IP only - no TLS, fictional data only"
-    from_port   = 80
-    to_port     = 80
-    protocol    = "tcp"
-    cidr_blocks = [var.allowed_http_cidr]
-  }
-
-  # SSH is OFF unless ssh_cidrs is set. Login is key-only through EC2 Instance Connect
-  # (a temporary key is pushed for 60 seconds); the instance has no password and no key pair.
-  dynamic "ingress" {
-    for_each = var.ssh_cidrs
-    content {
-      description = "SSH key-only via EC2 Instance Connect - restricted sources"
-      from_port   = 22
-      to_port     = 22
-      protocol    = "tcp"
-      cidr_blocks = [ingress.value]
-    }
+    description     = "HTTP to Traefik from the load balancer only"
+    from_port       = 80
+    to_port         = 80
+    protocol        = "tcp"
+    security_groups = [aws_security_group.alb.id]
   }
 
   egress {
-    description = "Outbound for packages, container images, GitHub (Argo CD pulls manifests) and the SSM endpoints"
+    description = "Outbound (through the NAT gateway) for packages, container images, GitHub (Argo CD pulls manifests), RDS and the SSM endpoints"
     from_port   = 0
     to_port     = 0
     protocol    = "-1"
@@ -83,8 +66,9 @@ resource "aws_instance" "lab" {
   vpc_security_group_ids = [aws_security_group.lab.id]
   iam_instance_profile   = aws_iam_instance_profile.lab.name
 
-  # Needed for outbound internet (packages, images, GitHub, SSM) in the default VPC without a NAT gateway.
-  associate_public_ip_address = true
+  # Private subnet, no public IP: the only way in is the load balancer (port 80) or SSM; the only way out is the NAT gateway.
+  subnet_id                   = aws_subnet.app[0].id
+  associate_public_ip_address = false
 
   # Installs k3s + Argo CD, creates the app's database user on RDS and stores its credentials
   # in the cluster (see user_data.sh). The RDS endpoint is known only after RDS exists, so the
@@ -95,8 +79,9 @@ resource "aws_instance" "lab" {
     region        = var.region
   })
 
-  # The first-boot script reads the RDS master secret: make sure the permission exists first.
-  depends_on = [aws_iam_role_policy.read_db_master_secret]
+  # The first-boot script reads the RDS master secret and downloads k3s: the permission and the
+  # internet route (NAT gateway) must exist before the instance boots.
+  depends_on = [aws_iam_role_policy.read_db_master_secret, aws_route_table_association.app]
 
   # user_data only runs at first boot. Ignore later edits so changing the script can never
   # replace (and wipe) the cluster by accident. To rebuild on purpose:

@@ -3,6 +3,5 @@
 allowed_http_cidr = "203.0.113.10/32"
 
 # Optional overrides
-# ssh_cidrs         = ["203.0.113.10/32", "13.233.177.0/29"] # SSH is off unless set; 2nd = EC2 Instance Connect range (ap-south-1)
 # region            = "ap-south-1"
 # aws_profile       = "novabank-lab"

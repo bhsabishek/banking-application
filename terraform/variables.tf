@@ -28,7 +28,7 @@ variable "ami_architecture" {
 }
 
 variable "allowed_http_cidr" {
-  description = "Only this CIDR may reach port 80. Use your public IP as x.x.x.x/32 (check: curl https://checkip.amazonaws.com)"
+  description = "Only this CIDR may reach the load balancer on port 80. Use your public IP as x.x.x.x/32 (check: curl https://checkip.amazonaws.com)"
   type        = string
 
   validation {
@@ -55,14 +55,8 @@ variable "db_engine_version" {
   default     = "16"
 }
 
-
-variable "ssh_cidrs" {
-  description = "CIDRs allowed to reach port 22 (default: none, SSH closed). Use your IP as x.x.x.x/32 and, for the console Connect button, the EC2 Instance Connect range of the region (ap-south-1: 13.233.177.0/29)."
-  type        = list(string)
-  default     = []
-
-  validation {
-    condition     = alltrue([for c in var.ssh_cidrs : can(cidrhost(c, 0)) && c != "0.0.0.0/0" && !strcontains(c, ":")])
-    error_message = "Every entry must be an IPv4 CIDR like 203.0.113.10/32, and not 0.0.0.0/0."
-  }
+variable "vpc_cidr" {
+  description = "CIDR of the NovaBank VPC. The NetworkPolicy in k8s/base/networkpolicies.yaml assumes the data subnets are 10.0.20.0/23, i.e. the default 10.0.0.0/16."
+  type        = string
+  default     = "10.0.0.0/16"
 }

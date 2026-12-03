@@ -21,7 +21,7 @@ Demo only: no real banking controls, migrations, rate limiting, MFA, TLS, idempo
 - `.github/workflows/ci.yml`: tests, builds, validates `k8s/`, smoke-tests both images on every PR. After a merge to `main` it pushes the images to Docker Hub and commits the new image tag to `k8s/overlays/prod/kustomization.yaml`. CI never talks to the cluster or to AWS.
 - `k8s/`: Kustomize base (namespace with Pod Security `restricted`, backend, frontend, Ingress, default-deny NetworkPolicies) and the `prod` overlay that pins the image tags.
 - `argocd/application.yaml`: tells Argo CD to keep the cluster identical to `k8s/overlays/prod` on `main` (auto-sync, prune, self-heal).
-- `terraform/`: one EC2 that boots as a single-node k3s cluster and installs Argo CD (`user_data.sh`). PostgreSQL runs on a private, encrypted RDS instance (`rds.tf`); the first-boot script creates the app's own database user and stores its credentials only in the cluster.
+- `terraform/`: a custom VPC (public, app and data subnets in 2 AZs, NAT gateway), an Application Load Balancer, and one EC2 in a private subnet that boots as a single-node k3s cluster and installs Argo CD (`user_data.sh`). PostgreSQL runs on a private, encrypted RDS instance (`rds.tf`); the first-boot script creates the app's own database user and stores its credentials only in the cluster.
 - Runtime libraries are in `backend/requirements.txt`; test tools are in `backend/requirements-dev.txt`.
 
 Flow: `git push` -> CI -> Docker Hub -> tag commit in Git -> Argo CD syncs -> rolling update. To roll back, revert the tag commit.
