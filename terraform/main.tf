@@ -86,8 +86,17 @@ resource "aws_instance" "lab" {
   # Needed for outbound internet (packages, images, GitHub, SSM) in the default VPC without a NAT gateway.
   associate_public_ip_address = true
 
-  # Installs k3s + Argo CD and generates the app's secrets inside the cluster (see user_data.sh).
-  user_data = file("${path.module}/user_data.sh")
+  # Installs k3s + Argo CD, creates the app's database user on RDS and stores its credentials
+  # in the cluster (see user_data.sh). The RDS endpoint is known only after RDS exists, so the
+  # server is created after the database.
+  user_data = templatefile("${path.module}/user_data.sh", {
+    db_host       = aws_db_instance.lab.address
+    db_secret_arn = aws_db_instance.lab.master_user_secret[0].secret_arn
+    region        = var.region
+  })
+
+  # The first-boot script reads the RDS master secret: make sure the permission exists first.
+  depends_on = [aws_iam_role_policy.read_db_master_secret]
 
   # user_data only runs at first boot. Ignore later edits so changing the script can never
   # replace (and wipe) the cluster by accident. To rebuild on purpose:

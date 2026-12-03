@@ -13,8 +13,8 @@ output "connect" {
 }
 
 output "db_endpoint" {
-  description = "RDS hostname (only when enable_rds = true)"
-  value       = var.enable_rds ? aws_db_instance.lab[0].address : null
+  description = "RDS hostname the backend connects to (private DNS, resolves only inside the VPC)"
+  value       = aws_db_instance.lab.address
 }
 
 output "argocd_ui" {

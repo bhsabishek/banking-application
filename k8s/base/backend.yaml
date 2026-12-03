@@ -1,6 +1,7 @@
 # FastAPI backend.
-# Secret "novabank-backend" (keys DATABASE_URL, JWT_SECRET) is NOT in Git: the node's
-# first-boot script creates it. The image name is a placeholder; the overlay's "images:"
+# Secret "novabank-backend" (keys DATABASE_URL, JWT_SECRET) and ConfigMap "rds-ca" (the AWS root
+# certificate for RDS) are NOT in Git: the node's first-boot script creates them. DATABASE_URL
+# points at the private RDS PostgreSQL. The image name is a placeholder; the overlay's "images:"
 # section (updated by CI with every release) sets the real repository and tag.
 apiVersion: v1
 kind: Service
@@ -46,21 +47,6 @@ spec:
         runAsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
-      initContainers:
-        - name: wait-for-db # the app creates its tables at start-up and exits if the DB is down
-          image: postgres:16-alpine
-          command: ["sh", "-c", "until pg_isready -h db -p 5432 -U novabank; do echo waiting for db; sleep 2; done"]
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
-          resources:
-            requests:
-              cpu: 10m
-              memory: 16Mi
-            limits:
-              memory: 64Mi
       containers:
         - name: backend
           image: novabank-backend # replaced by the overlay (repository + tag)
@@ -100,6 +86,12 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: rds-ca
+              mountPath: /etc/rds-ca
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir: {}
+        - name: rds-ca
+          configMap:
+            name: rds-ca
