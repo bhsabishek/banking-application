@@ -2,7 +2,7 @@
 #
 #   public  (10.0.0.0/24, 10.0.1.0/24)   load balancer + NAT gateway; route to the internet gateway
 #   app     (10.0.10.0/24, 10.0.11.0/24) the k3s server; no public IP; outbound only through the NAT gateway
-#   data    (10.0.20.0/24, 10.0.21.0/24) RDS; no route to the internet at all
+#   data    (3 x /25 inside 10.0.20.0/23, 3 AZs) RDS; no route to the internet at all
 #
 # The NetworkPolicy in k8s/base/networkpolicies.yaml allows the backend to reach 10.0.20.0/23 (the two data subnets).
 
@@ -11,7 +11,7 @@ data "aws_availability_zones" "available" {
 }
 
 locals {
-  azs = slice(data.aws_availability_zones.available.names, 0, 2)
+  azs = slice(data.aws_availability_zones.available.names, 0, 3)
 }
 
 resource "aws_vpc" "main" {
@@ -27,7 +27,7 @@ resource "aws_internet_gateway" "main" {
 }
 
 resource "aws_subnet" "public" {
-  count             = 2
+  count             = 2 # the ALB needs 2 AZs
   vpc_id            = aws_vpc.main.id
   availability_zone = local.azs[count.index]
   cidr_block        = cidrsubnet(var.vpc_cidr, 8, count.index)
@@ -42,11 +42,13 @@ resource "aws_subnet" "app" {
   tags              = { Name = "novabank-lab-app-${local.azs[count.index]}" }
 }
 
+# 3 AZs: RDS picks an AZ with capacity for its instance type (db.t4g.micro had none in 2 of Mumbai's 3 AZs on 2026-12-07).
+# The three /25 subnets all sit inside 10.0.20.0/23, the range the backend NetworkPolicy allows.
 resource "aws_subnet" "data" {
-  count             = 2
+  count             = 3
   vpc_id            = aws_vpc.main.id
   availability_zone = local.azs[count.index]
-  cidr_block        = cidrsubnet(var.vpc_cidr, 8, 20 + count.index)
+  cidr_block        = cidrsubnet(var.vpc_cidr, 9, 40 + count.index)
   tags              = { Name = "novabank-lab-data-${local.azs[count.index]}" }
 }
 
@@ -101,7 +103,7 @@ resource "aws_route_table_association" "app" {
 }
 
 resource "aws_route_table_association" "data" {
-  count          = 2
+  count          = 3
   subnet_id      = aws_subnet.data[count.index].id
   route_table_id = aws_route_table.data.id
 }

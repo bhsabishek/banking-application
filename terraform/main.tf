@@ -82,8 +82,8 @@ resource "aws_instance" "lab" {
     oidc_issuer        = local.oidc_issuer
     oidc_bucket        = aws_s3_bucket.oidc.bucket
     queue_url          = aws_sqs_queue.notifications.url
-    publisher_role_arn = aws_iam_role.pod["publisher"].arn
-    worker_role_arn    = aws_iam_role.pod["worker"].arn
+    publisher_role_arn = local.pod_role_arn["publisher"]
+    worker_role_arn    = local.pod_role_arn["worker"]
     notify_email       = var.notify_email
   })
 
@@ -93,7 +93,6 @@ resource "aws_instance" "lab" {
     aws_iam_role_policy.read_db_master_secret,
     aws_iam_role_policy.publish_oidc_docs,
     aws_s3_bucket_policy.oidc,
-    aws_iam_openid_connect_provider.k3s,
     aws_route_table_association.app,
   ]
 

@@ -59,7 +59,7 @@ spec:
             - secretRef:
                 name: novabank-backend
           env: # IRSA + queue: from ConfigMap "novabank-aws" (created by the first-boot script, not in Git)
-            - name: AWS_REGION
+            - name: AWS_DEFAULT_REGION # boto3 reads this one, not AWS_REGION
               valueFrom: { configMapKeyRef: { name: novabank-aws, key: AWS_REGION } }
             - name: QUEUE_URL
               valueFrom: { configMapKeyRef: { name: novabank-aws, key: QUEUE_URL } }
