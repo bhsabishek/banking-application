@@ -32,7 +32,7 @@ spec:
           image: novabank-backend # replaced by the overlay (repository + tag)
           command: ["python", "worker.py"]
           env:
-            - name: AWS_REGION
+            - name: AWS_DEFAULT_REGION # boto3 reads this one, not AWS_REGION
               valueFrom: { configMapKeyRef: { name: novabank-aws, key: AWS_REGION } }
             - name: QUEUE_URL
               valueFrom: { configMapKeyRef: { name: novabank-aws, key: QUEUE_URL } }

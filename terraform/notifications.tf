@@ -22,6 +22,9 @@ locals {
     publisher = "backend"
     worker    = "notifier"
   }
+  # Built from the names, not from the role resources: the server needs the ARNs at first boot, but the roles can
+  # only be created after the server has published the OIDC documents (see terraform_data.oidc_documents_ready).
+  pod_role_arn = { for k, _ in local.irsa_roles : k => "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/novabank-lab-${k}" }
 }
 
 # ---------- Queues ----------
@@ -89,9 +92,28 @@ resource "aws_s3_bucket_policy" "oidc" {
   depends_on = [aws_s3_bucket_public_access_block.oidc]
 }
 
+# IAM checks that the discovery document is reachable when it creates the provider, and the document only exists
+# once the server's first-boot script has uploaded it. So wait for it (up to 20 minutes) before creating the provider.
+resource "terraform_data" "oidc_documents_ready" {
+  triggers_replace = aws_instance.lab.id
+
+  provisioner "local-exec" {
+    command = <<-EOT
+      for i in $(seq 1 120); do
+        curl -fsS "${local.oidc_issuer}/.well-known/openid-configuration" >/dev/null \
+          && curl -fsS "${local.oidc_issuer}/keys.json" >/dev/null && exit 0
+        sleep 10
+      done
+      echo "OIDC documents never appeared: check /var/log/novabank-bootstrap.log on the server" >&2
+      exit 1
+    EOT
+  }
+}
+
 resource "aws_iam_openid_connect_provider" "k3s" {
   url            = local.oidc_issuer
   client_id_list = ["sts.amazonaws.com"]
+  depends_on     = [terraform_data.oidc_documents_ready]
 }
 
 # The node (first boot only) may write exactly these two objects, nothing else in S3.
@@ -137,7 +159,7 @@ data "aws_iam_policy_document" "irsa_trust" {
 
 resource "aws_iam_role" "pod" {
   for_each           = local.irsa_roles
-  name               = "novabank-lab-${each.key}"
+  name               = "novabank-lab-${each.key}" # keep in step with local.pod_role_arn
   description        = "NovaBank pod role ${each.key}: assumed only by service account ${each.value}"
   assume_role_policy = data.aws_iam_policy_document.irsa_trust[each.key].json
 }
