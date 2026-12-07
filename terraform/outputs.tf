@@ -25,3 +25,18 @@ output "argocd_ui" {
 output "vpc_id" {
   value = aws_vpc.main.id
 }
+
+output "queue_url" {
+  description = "Notifications queue (the backend pod sends here, the worker pod reads from here)"
+  value       = aws_sqs_queue.notifications.url
+}
+
+output "dlq_url" {
+  description = "Dead-letter queue: messages that failed 5 times end up here"
+  value       = aws_sqs_queue.dlq.url
+}
+
+output "notify_email" {
+  description = "Click the AWS verification link sent to this address, or SES refuses to send"
+  value       = var.notify_email
+}

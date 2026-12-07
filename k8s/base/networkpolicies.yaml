@@ -1,5 +1,6 @@
 # Zero trust inside the namespace: deny everything, then allow only the real traffic path
 #   Traefik (kube-system) -> frontend:8080 -> backend:8000 -> RDS (port 5432, data subnets)
+#   backend, worker -> HTTPS to AWS (SQS, STS, SES) through the NAT gateway
 # k3s enforces NetworkPolicy with its built-in kube-router controller.
 # (Probes from the kubelet on the same node are always allowed by Kubernetes.)
 apiVersion: networking.k8s.io/v1
@@ -84,3 +85,24 @@ spec:
       ports:
         - protocol: TCP
           port: 5432
+---
+# Pods labelled novabank.io/aws-egress may call AWS public endpoints (SQS, STS, SES) on 443, and nothing private:
+# the excluded ranges keep them away from the VPC (RDS has its own rule), the pod network and the node's
+# metadata service (169.254.169.254), so a pod can never read the server's own IAM credentials.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: aws-egress
+spec:
+  podSelector:
+    matchLabels:
+      novabank.io/aws-egress: "true"
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+      ports:
+        - protocol: TCP
+          port: 443

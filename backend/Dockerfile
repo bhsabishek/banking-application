@@ -2,7 +2,7 @@
 # NovaBank API (FastAPI) - production image
 #
 # Stage 1 "build": install the Python libraries into a virtual environment.
-# Stage 2 "runtime": copy ONLY that environment + main.py into a clean image.
+# Stage 2 "runtime": copy ONLY that environment + main.py and worker.py into a clean image.
 # Tests, pytest/httpx, pip caches and build tools never reach the final image.
 
 FROM python:3.12-slim AS build
@@ -27,7 +27,7 @@ RUN groupadd --system --gid 10001 app \
 COPY --from=build /opt/venv /opt/venv
 WORKDIR /app
 # Code is owned by root and only readable by "app": the process cannot modify itself.
-COPY main.py .
+COPY main.py worker.py .
 
 USER 10001:10001
 EXPOSE 8000

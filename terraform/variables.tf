@@ -60,3 +60,13 @@ variable "vpc_cidr" {
   type        = string
   default     = "10.0.0.0/16"
 }
+
+variable "notify_email" {
+  description = "Verified SES address that sends and receives the transfer notification emails. AWS mails a verification link to it on apply: click it. Set it in terraform.tfvars (git-ignored)."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[^@\\s]+@[^@\\s]+$", var.notify_email))
+    error_message = "Must look like name@example.com."
+  }
+}
