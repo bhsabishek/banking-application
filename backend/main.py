@@ -1,7 +1,9 @@
-import os
+import json, logging, os
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+import boto3
 import jwt
+from botocore.config import Config
 from pwdlib import PasswordHash
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -14,6 +16,10 @@ engine = create_engine(os.environ['DATABASE_URL'], pool_pre_ping=True)
 secret = os.environ['JWT_SECRET']
 if len(secret) < 32:
     raise RuntimeError('JWT_SECRET must be at least 32 characters')
+# QUEUE_URL is set only in Kubernetes (IRSA gives the pod short-lived credentials): locally and in CI no event is queued.
+queue_url = os.environ.get('QUEUE_URL')
+sqs = boto3.client('sqs', config=Config(connect_timeout=2, read_timeout=3, retries={'max_attempts': 2})) if queue_url else None
+log = logging.getLogger('uvicorn.error')
 passwords = PasswordHash.recommended()
 bearer = HTTPBearer()
 
@@ -41,6 +47,13 @@ class Credentials(BaseModel):
 class Payment(BaseModel):
     recipient: str = Field(min_length=3, max_length=64)
     amount: int = Field(gt=0, le=100000000, strict=True)
+
+def queue_transfer_event(event: dict):
+    # The transfer is already committed: a queue problem must never fail it.
+    # shortcut: if the pod dies or SQS is down right now the notification is lost; upgrade to a transactional outbox table.
+    if not sqs: return
+    try: sqs.send_message(QueueUrl=queue_url, MessageBody=json.dumps(event))
+    except Exception: log.exception('could not queue the transfer notification')
 
 @asynccontextmanager
 async def lifespan(app):
@@ -100,10 +113,13 @@ def transfer(body: Payment, uid: int = Depends(identity), session: Session = Dep
     accounts = {a.id:a for a in rows}
     if len(accounts) != 2: raise HTTPException(404, 'Account missing')
     if accounts[uid].balance < body.amount: raise HTTPException(400, 'Insufficient balance')
+    sender_name = accounts[uid].username
     accounts[uid].balance -= body.amount
     accounts[target].balance += body.amount
-    session.add(Transfer(sender=uid,recipient=target,amount=body.amount))
+    record = Transfer(sender=uid,recipient=target,amount=body.amount)
+    session.add(record)
     session.commit()
+    queue_transfer_event({'type':'transfer.completed','transfer_id':record.id,'from':sender_name,'to':body.recipient,'amount':body.amount})
     return {'message':'Transfer completed'}
 
 @app.get('/api/transfers')

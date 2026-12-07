@@ -1,0 +1,78 @@
+# Notification worker: reads transfer events from SQS and sends the email through SES.
+# Same image as the API (the overlay sets repository and tag), different command.
+# ConfigMap "novabank-aws" (queue URL, role ARN, email address) is NOT in Git: the first-boot script creates it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  labels:
+    app.kubernetes.io/name: worker
+spec:
+  replicas: 1 # SQS delivers each message to one consumer at a time: scale this to add throughput
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: worker
+        novabank.io/aws-egress: "true" # lets the aws-egress NetworkPolicy apply
+    spec:
+      serviceAccountName: notifier
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: worker
+          image: novabank-backend # replaced by the overlay (repository + tag)
+          command: ["python", "worker.py"]
+          env:
+            - name: AWS_REGION
+              valueFrom: { configMapKeyRef: { name: novabank-aws, key: AWS_REGION } }
+            - name: QUEUE_URL
+              valueFrom: { configMapKeyRef: { name: novabank-aws, key: QUEUE_URL } }
+            - name: NOTIFY_EMAIL
+              valueFrom: { configMapKeyRef: { name: novabank-aws, key: NOTIFY_EMAIL } }
+            - name: AWS_ROLE_ARN # IRSA: the SDK trades the token below for this role's short-lived credentials
+              valueFrom: { configMapKeyRef: { name: novabank-aws, key: WORKER_ROLE_ARN } }
+            - name: AWS_WEB_IDENTITY_TOKEN_FILE
+              value: /var/run/secrets/aws/token
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          livenessProbe: # the worker touches /tmp/alive every loop (at most ~25 s apart)
+            exec:
+              command: ["sh", "-c", "test $(( $(date +%s) - $(stat -c %Y /tmp/alive) )) -lt 120"]
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: aws-token
+              mountPath: /var/run/secrets/aws
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: aws-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: sts.amazonaws.com
+                  expirationSeconds: 3600
+                  path: token

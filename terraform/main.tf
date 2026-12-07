@@ -77,11 +77,25 @@ resource "aws_instance" "lab" {
     db_host       = aws_db_instance.lab.address
     db_secret_arn = aws_db_instance.lab.master_user_secret[0].secret_arn
     region        = var.region
+
+    # IRSA + notifications (see notifications.tf)
+    oidc_issuer        = local.oidc_issuer
+    oidc_bucket        = aws_s3_bucket.oidc.bucket
+    queue_url          = aws_sqs_queue.notifications.url
+    publisher_role_arn = aws_iam_role.pod["publisher"].arn
+    worker_role_arn    = aws_iam_role.pod["worker"].arn
+    notify_email       = var.notify_email
   })
 
   # The first-boot script reads the RDS master secret and downloads k3s: the permission and the
   # internet route (NAT gateway) must exist before the instance boots.
-  depends_on = [aws_iam_role_policy.read_db_master_secret, aws_route_table_association.app]
+  depends_on = [
+    aws_iam_role_policy.read_db_master_secret,
+    aws_iam_role_policy.publish_oidc_docs,
+    aws_s3_bucket_policy.oidc,
+    aws_iam_openid_connect_provider.k3s,
+    aws_route_table_association.app,
+  ]
 
   # user_data only runs at first boot. Ignore later edits so changing the script can never
   # replace (and wipe) the cluster by accident. To rebuild on purpose:

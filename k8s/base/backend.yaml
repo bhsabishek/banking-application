@@ -1,6 +1,6 @@
 # FastAPI backend.
-# Secret "novabank-backend" (keys DATABASE_URL, JWT_SECRET) and ConfigMap "rds-ca" (the AWS root
-# certificate for RDS) are NOT in Git: the node's first-boot script creates them. DATABASE_URL
+# Secret "novabank-backend" (keys DATABASE_URL, JWT_SECRET) and ConfigMaps "rds-ca" (the AWS root
+# certificate for RDS) and "novabank-aws" (queue URL, IRSA role) are NOT in Git: the node's first-boot script creates them. DATABASE_URL
 # points at the private RDS PostgreSQL. The image name is a placeholder; the overlay's "images:"
 # section (updated by CI with every release) sets the real repository and tag.
 apiVersion: v1
@@ -39,7 +39,9 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: backend
+        novabank.io/aws-egress: "true" # lets the aws-egress NetworkPolicy apply (SQS, STS)
     spec:
+      serviceAccountName: backend
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -56,6 +58,15 @@ spec:
           envFrom:
             - secretRef:
                 name: novabank-backend
+          env: # IRSA + queue: from ConfigMap "novabank-aws" (created by the first-boot script, not in Git)
+            - name: AWS_REGION
+              valueFrom: { configMapKeyRef: { name: novabank-aws, key: AWS_REGION } }
+            - name: QUEUE_URL
+              valueFrom: { configMapKeyRef: { name: novabank-aws, key: QUEUE_URL } }
+            - name: AWS_ROLE_ARN
+              valueFrom: { configMapKeyRef: { name: novabank-aws, key: PUBLISHER_ROLE_ARN } }
+            - name: AWS_WEB_IDENTITY_TOKEN_FILE
+              value: /var/run/secrets/aws/token
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -89,9 +100,19 @@ spec:
             - name: rds-ca
               mountPath: /etc/rds-ca
               readOnly: true
+            - name: aws-token
+              mountPath: /var/run/secrets/aws
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir: {}
         - name: rds-ca
           configMap:
             name: rds-ca
+        - name: aws-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: sts.amazonaws.com
+                  expirationSeconds: 3600
+                  path: token

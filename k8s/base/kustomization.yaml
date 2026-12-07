@@ -3,7 +3,9 @@ kind: Kustomization
 namespace: novabank
 resources:
   - namespace.yaml
+  - serviceaccounts.yaml
   - backend.yaml
+  - worker.yaml
   - frontend.yaml
   - ingress.yaml
   - networkpolicies.yaml
