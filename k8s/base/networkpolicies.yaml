@@ -1,6 +1,6 @@
 # Zero trust inside the namespace: deny everything, then allow only the real traffic path
 #   Traefik (kube-system) -> frontend:8080 -> backend:8000 -> RDS (port 5432, data subnets)
-#   backend, worker -> HTTPS to AWS (SQS, STS, SES) through the NAT gateway
+#   backend -> HTTPS to AWS (SQS, STS) through the NAT gateway
 # k3s enforces NetworkPolicy with its built-in kube-router controller.
 # (Probes from the kubelet on the same node are always allowed by Kubernetes.)
 apiVersion: networking.k8s.io/v1

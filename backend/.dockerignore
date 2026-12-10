@@ -2,5 +2,4 @@
 # Keeps tests, .env files, venvs and caches out of the build context and the image.
 *
 !main.py
-!worker.py
 !requirements.txt

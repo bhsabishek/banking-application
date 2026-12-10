@@ -27,7 +27,7 @@ output "vpc_id" {
 }
 
 output "queue_url" {
-  description = "Notifications queue (the backend pod sends here, the worker pod reads from here)"
+  description = "Notifications queue (the backend pod sends here, the notify Lambda reads from here)"
   value       = aws_sqs_queue.notifications.url
 }
 

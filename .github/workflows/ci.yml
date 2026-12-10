@@ -59,6 +59,7 @@ jobs:
         run: |
           export JWT_SECRET="$(python -c 'import secrets; print(secrets.token_hex(32))')"
           pytest -q
+          pytest -q ../lambda/notify
 
       # Report-only for now: the starter pins are old and have known advisories.
       # Remove continue-on-error once the dependencies are upgraded.

@@ -11,7 +11,8 @@ Browser ──HTTP:80──▶ ALB (public subnets) ──▶ EC2 k3s (private s
 | `alb.tf` | Application Load Balancer, its security group (HTTP from `allowed_http_cidr` only), target group, listener |
 | `main.tf` | EC2 (Ubuntu 24.04) in a private subnet, its security group (HTTP from the ALB only), IAM role for Session Manager |
 | `rds.tf` | RDS PostgreSQL (single primary, encrypted, not public), DB subnet group, DB security group (5432 from the EC2 SG only), read access to the master-password secret |
-| `notifications.tf` | SQS queue + dead-letter queue, SES email identity, and IRSA: the S3 bucket holding the cluster's public login keys, the IAM OIDC provider and one IAM role per pod (publisher, worker) |
+| `notifications.tf` | SQS queue + dead-letter queue, SES email identity, and IRSA: the S3 bucket holding the cluster's public login keys, the IAM OIDC provider and the backend pod's IAM role (publisher) |
+| `notify_lambda.tf` | The notification Lambda (code in `../lambda/notify`), its SQS event source mapping, IAM role and log group |
 | `variables.tf` / `outputs.tf` | Inputs and useful outputs (`app_url`, `db_endpoint`, ...) |
 | `user_data.sh` | First-boot script: installs k3s and Argo CD, creates the app's database user on RDS |
 
@@ -30,14 +31,15 @@ to create, and the server is created after it.
 ## Transfer notifications (SQS + SES)
 
 ```
-backend pod ──SendMessage──▶ SQS ──▶ worker pod ──SendEmail──▶ SES ──▶ notify_email
+backend pod ──SendMessage──▶ SQS ──▶ Lambda ──SendEmail──▶ SES ──▶ notify_email
                               └─ 5 failed tries ─▶ dead-letter queue
 ```
 
-- After `terraform apply`, AWS emails a **verification link to `notify_email`: click it**. Until then SES refuses to send, the worker retries 5 times and the messages land in the dead-letter queue. Redrive them afterwards: `aws sqs start-message-move-task --source-arn <dlq-arn>`.
+- After `terraform apply`, AWS emails a **verification link to `notify_email`: click it**. Until then SES refuses to send, the Lambda fails, SQS retries 5 times and the messages land in the dead-letter queue. Redrive them afterwards: `aws sqs start-message-move-task --source-arn <dlq-arn>`.
 - New accounts are in the SES sandbox: mail goes only to verified addresses. Gmail may file mail sent from its own address through SES in spam (no DKIM alignment): check there. A real sender uses its own domain.
-- Pods have no stored AWS keys. They use IRSA: k3s signs each pod's token, the first-boot script publishes the public keys to the S3 bucket, and each pod trades its token for short-lived credentials of one role (`novabank-lab-publisher` for the backend, `novabank-lab-worker` for the worker).
-- The NetworkPolicy `aws-egress` lets those two pods reach AWS on 443 only, and blocks the node's metadata service, so no pod can read the server's IAM role.
+- The backend pod has no stored AWS keys. It uses IRSA: k3s signs the pod's token, the first-boot script publishes the public keys to the S3 bucket, and the pod trades its token for short-lived credentials of one role (`novabank-lab-publisher`). The Lambda uses its own execution role (`novabank-lab-notify-lambda`).
+- The NetworkPolicy `aws-egress` lets the backend pod reach AWS on 443 only, and blocks the node's metadata service, so no pod can read the server's IAM role.
+- Failures: `aws logs tail /aws/lambda/novabank-lab-notify --follow`.
 - SMS is not built: India needs DLT registration before AWS can deliver it.
 - Known limit: if the backend dies or SQS is down in the instant after a transfer commits, that notification is lost (a transactional outbox fixes it).
 

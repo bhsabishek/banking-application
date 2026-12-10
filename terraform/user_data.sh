@@ -20,8 +20,6 @@ OIDC_ISSUER="${oidc_issuer}"
 OIDC_BUCKET="${oidc_bucket}"
 QUEUE_URL="${queue_url}"
 PUBLISHER_ROLE_ARN="${publisher_role_arn}"
-WORKER_ROLE_ARN="${worker_role_arn}"
-NOTIFY_EMAIL="${notify_email}"
 
 export DEBIAN_FRONTEND=noninteractive
 # Ubuntu mirrors are sometimes briefly out of sync: retry instead of failing the whole boot.
@@ -72,11 +70,10 @@ echo "OIDC discovery documents published"
 
 # ---------- 3. Database access: app user on RDS, credentials stored only in the cluster, never in Git ----------
 kubectl create namespace novabank --dry-run=client -o yaml | kubectl apply -f -
-# Notification settings for the pods (no secrets: ARNs, a queue URL and an email address). Not in Git.
+# Notification settings for the backend pod (no secrets: a role ARN and a queue URL). Not in Git.
 kubectl -n novabank create configmap novabank-aws \
   --from-literal=AWS_REGION="$AWS_REGION" --from-literal=QUEUE_URL="$QUEUE_URL" \
-  --from-literal=PUBLISHER_ROLE_ARN="$PUBLISHER_ROLE_ARN" --from-literal=WORKER_ROLE_ARN="$WORKER_ROLE_ARN" \
-  --from-literal=NOTIFY_EMAIL="$NOTIFY_EMAIL" --dry-run=client -o yaml | kubectl apply -f -
+  --from-literal=PUBLISHER_ROLE_ARN="$PUBLISHER_ROLE_ARN" --dry-run=client -o yaml | kubectl apply -f -
 if ! kubectl -n novabank get secret novabank-backend >/dev/null 2>&1; then
   umask 077
   tmp=$(mktemp -d)

@@ -83,8 +83,6 @@ resource "aws_instance" "lab" {
     oidc_bucket        = aws_s3_bucket.oidc.bucket
     queue_url          = aws_sqs_queue.notifications.url
     publisher_role_arn = local.pod_role_arn["publisher"]
-    worker_role_arn    = local.pod_role_arn["worker"]
-    notify_email       = var.notify_email
   })
 
   # The first-boot script reads the RDS master secret and downloads k3s: the permission and the

@@ -1,13 +1,14 @@
-# ---------- Transfer notifications: SQS queue -> worker pod -> SES email ----------
+# ---------- Transfer notifications: SQS queue -> Lambda -> SES email ----------
 #
-# backend pod --SendMessage--> SQS --ReceiveMessage--> worker pod --SendEmail--> SES --> notify_email
+# backend pod --SendMessage--> SQS --(event source mapping)--> Lambda --SendEmail--> SES --> notify_email
 #                               └─ 5 failed tries ─▶ dead-letter queue
+# The Lambda and its role are in notify_lambda.tf.
 #
-# Pods get AWS permissions with IRSA (IAM Roles for Service Accounts), without any stored key:
+# The backend pod gets its AWS permission with IRSA (IAM Roles for Service Accounts), without any stored key:
 #   1. k3s signs each pod's service-account token and publishes its public keys in a small S3 bucket.
 #   2. IAM trusts that bucket as an OpenID Connect (OIDC) identity provider.
 #   3. A pod trades its token for short-lived credentials of ONE role (STS AssumeRoleWithWebIdentity).
-# The role trust policies below name the exact Kubernetes service account allowed to assume each role.
+# The role trust policy below names the exact Kubernetes service account allowed to assume the role.
 #
 # SMS is not built yet: India requires DLT registration before AWS can deliver it.
 
@@ -20,7 +21,6 @@ locals {
   # role name => the Kubernetes service account (namespace novabank) allowed to assume it
   irsa_roles = {
     publisher = "backend"
-    worker    = "notifier"
   }
   # Built from the names, not from the role resources: the server needs the ARNs at first boot, but the roles can
   # only be created after the server has published the OIDC documents (see terraform_data.oidc_documents_ready).
@@ -133,7 +133,7 @@ resource "aws_iam_role_policy" "publish_oidc_docs" {
   policy = data.aws_iam_policy_document.publish_oidc_docs.json
 }
 
-# ---------- Pod roles: one per job, least privilege ----------
+# ---------- Pod role: least privilege ----------
 
 data "aws_iam_policy_document" "irsa_trust" {
   for_each = local.irsa_roles
@@ -171,30 +171,8 @@ data "aws_iam_policy_document" "publisher" {
   }
 }
 
-data "aws_iam_policy_document" "worker" {
-  statement {
-    actions   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes"]
-    resources = [aws_sqs_queue.notifications.arn]
-  }
-  statement {
-    actions   = ["ses:SendEmail"]
-    resources = [aws_ses_email_identity.notify.arn]
-    condition {
-      test     = "StringEquals"
-      variable = "ses:FromAddress"
-      values   = [var.notify_email]
-    }
-  }
-}
-
 resource "aws_iam_role_policy" "publisher" {
   name   = "send-to-notifications-queue"
   role   = aws_iam_role.pod["publisher"].id
   policy = data.aws_iam_policy_document.publisher.json
-}
-
-resource "aws_iam_role_policy" "worker" {
-  name   = "read-queue-and-send-email"
-  role   = aws_iam_role.pod["worker"].id
-  policy = data.aws_iam_policy_document.worker.json
 }
